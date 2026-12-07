@@ -57,8 +57,19 @@ html{scroll-behavior:smooth}body{background:radial-gradient(ellipse at 50% -25%,
   D.observed=D.observed.frames.map(p=>({p:p.slice(0,2),k:p[2],f:D.observed.fires[p[3]],v:D.observed.visible[p[4]]}));
   const canvas=el('hs-map'), ctx=canvas.getContext('2d');
   const mode=el('hs-mode'), slider=el('hs-time'), offset=el('hs-offset');
-  let playing=false, last=0, activeAction='', size={w:0,h:0,s:0,x:0,y:0};
+  let playing=false, last=0, playhead=Number(slider.value), activeAction='', size={w:0,h:0,s:0,x:0,y:0};
   const mod=(n,m)=>((n%m)+m)%m;
+  function setTime(value){
+    const min=Number(slider.min), max=Number(slider.max), requested=Number(value);
+    playhead=Math.max(min,Math.min(max,Number.isFinite(requested)?requested:min));
+    slider.value=String(playhead);
+  }
+  function setPlaying(value){
+    playing=value;
+    el('hs-play').textContent=playing?'Pausar':'Reproduzir';
+    el('hs-play').setAttribute('aria-pressed',String(playing));
+    last=performance.now();
+  }
   function fire(c,r,k) {
     if(c<0||c>21||r<0||r>8)return false;
     const b=2*mod(8-k,11);
@@ -88,7 +99,7 @@ html{scroll-behavior:smooth}body{background:radial-gradient(ellipse at 50% -25%,
     const dpr=window.devicePixelRatio||1;canvas.width=Math.ceil(w*dpr);canvas.height=Math.ceil(h*dpr);canvas.style.height=h+'px';ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);
     size={w,h,s,x:30,y:24+s};
     const fg=tint('--foreground'), mark=tint('--primary-foreground'), muted=tint('--muted'), border=tint('--border'), purple=tint('--purple'), blue=tint('--blue'), red=tint('--destructive');
-    const t=Number(slider.value), shift=Number(offset.value||0)/1000;
+    const t=playhead, shift=Number(offset.value||0)/1000;
     let k=8+Math.floor((t+(mode.value==='route'?shift:0))/tick), pos=null, recorded=null, visible=null;
     if(mode.value==='observed'){
       const j=Math.max(0,Math.min(D.observed.length-1,Math.round((t-211)*30)));recorded=D.observed[j];k=recorded.k;pos=recorded.p;
@@ -131,21 +142,33 @@ html{scroll-behavior:smooth}body{background:radial-gradient(ellipse at 50% -25%,
       if(el('hs-detail').textContent!==detail)el('hs-detail').textContent=detail;
     }
   }
-  function changeMode(){el('hs-play').setAttribute('aria-pressed','false');playing=false;el('hs-play').textContent='Reproduzir';const obs=mode.value==='observed';slider.min=obs?211:0;slider.max=obs?239.5:mode.value==='route'?route.duration:99*tick;slider.value=slider.min;el('hs-offset-label').hidden=mode.value!=='route';activeAction='';draw();}
-  el('hs-play').addEventListener('click',()=>{if(Number(slider.value)>=Number(slider.max))slider.value=slider.min;playing=!playing;el('hs-play').textContent=playing?'Pausar':'Reproduzir';el('hs-play').setAttribute('aria-pressed',String(playing));last=performance.now();});
-  mode.addEventListener('change',changeMode);slider.addEventListener('input',draw);offset.addEventListener('input',draw);el('hs-speed').addEventListener('change',()=>{last=performance.now();});
+  function changeMode(){setPlaying(false);const obs=mode.value==='observed';slider.min=obs?211:0;slider.max=obs?239.5:mode.value==='route'?route.duration:99*tick;setTime(slider.min);el('hs-offset-label').hidden=mode.value!=='route';activeAction='';draw();}
+  el('hs-play').addEventListener('click',()=>{if(playhead>=Number(slider.max))setTime(slider.min);setPlaying(!playing);});
+  mode.addEventListener('change',changeMode);slider.addEventListener('input',()=>{setTime(slider.value);draw();});offset.addEventListener('input',draw);el('hs-speed').addEventListener('change',()=>{last=performance.now();});
   canvas.addEventListener('click',e=>{const b=canvas.getBoundingClientRect(),c=Math.floor((e.clientX-b.left-30)/size.s),r=Math.floor((e.clientY-b.top-24)/size.s)-1;if(c>=0&&c<=21&&r>=0&&r<=8){el('hs-detail').textContent=`Tile C${c} R${r} · coordenadas locais; origem no canto superior esquerdo.`;}});
   new ResizeObserver(draw).observe(root);new MutationObserver(draw).observe(document.documentElement,{attributes:true,attributeFilter:['class','style','data-theme']});
-  function frame(now){if(playing){const next=Number(slider.value)+(now-last)/1000*Number(el('hs-speed').value);slider.value=Math.min(next,Number(slider.max));if(next>=Number(slider.max)){if(el('hs-loop').checked){slider.value=slider.min;}else{playing=false;el('hs-play').textContent='Reproduzir';el('hs-play').setAttribute('aria-pressed','false');}}draw();}last=now;requestAnimationFrame(frame);}
+  function frame(now){
+    if(playing){
+      const next=playhead+Math.max(0,now-last)/1000*Number(el('hs-speed').value);
+      const min=Number(slider.min), max=Number(slider.max);
+      if(next>=max){
+        if(el('hs-loop').checked&&max>min)setTime(min+mod(next-min,max-min));
+        else{setTime(max);setPlaying(false);}
+      }else setTime(next);
+      draw();
+    }
+    last=now;
+    requestAnimationFrame(frame);
+  }
   function seekStep(direction){
-    playing=false;el('hs-play').textContent='Reproduzir';el('hs-play').setAttribute('aria-pressed','false');
-    const t=Number(slider.value), minimum=Number(slider.min), maximum=Number(slider.max);
+    setPlaying(false);
+    const t=playhead, minimum=Number(slider.min), maximum=Number(slider.max);
     const base=mode.value==='observed'?211:0;
     const index=(t-base)/tick;
     const target=base+(direction>0?Math.floor(index+1e-6)+1:Math.ceil(index-1e-6)-1)*tick;
-    slider.value=Math.max(minimum,Math.min(maximum,target));draw();
+    setTime(Math.max(minimum,Math.min(maximum,target)));draw();
   }
-  el('hs-reset').addEventListener('click',()=>{playing=false;slider.value=slider.min;el('hs-play').textContent='Reproduzir';el('hs-play').setAttribute('aria-pressed','false');draw();});
+  el('hs-reset').addEventListener('click',()=>{setPlaying(false);setTime(slider.min);draw();});
   el('hs-prev').addEventListener('click',()=>seekStep(-1));
   el('hs-next').addEventListener('click',()=>seekStep(1));
   document.addEventListener('keydown',event=>{if(/INPUT|SELECT|TEXTAREA|BUTTON/.test(event.target.tagName))return;if(event.code==='Space'){event.preventDefault();el('hs-play').click();}if(event.code==='ArrowRight'){event.preventDefault();seekStep(1);}if(event.code==='ArrowLeft'){event.preventDefault();seekStep(-1);}});
